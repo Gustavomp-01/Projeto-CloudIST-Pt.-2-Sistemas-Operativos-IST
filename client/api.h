@@ -5,17 +5,9 @@
 
 #include "common.h"
 #include "parser.h"
+#include "../common/protocol.h"
 
-// Opcodes for client-server communication
-typedef enum {
-  CONNECT = 1,
-  DISCONNECT = 2,
-  DEFINE = 3,
-  RESERVE = 4,
-  EXE = 5,
-  LIST = 6,
-  NOOP = 7
-} Opcode;
+
 
 
 /// Connects to an CloudIst server.

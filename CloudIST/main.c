@@ -5,11 +5,15 @@
 #include <errno.h>
 #include <string.h>
 #include <pthread.h>
+#include <sys/types.h>
+#include <sys/stat.h>
+
 
 #include "parser.h"
 #include "datacenter.h"
 #include "constants.h"
 #include "filesystem.h"
+#include "../common/protocol.h"
 
 
 // Corre os comandos de um ficheiroc (fd) até chegar ao fim (EOC)
@@ -117,37 +121,74 @@
 
 // }
 
+static int limpeza_fifo(const char * nome_fifo){
+
+	int try_to_delete_fifo = unlink(nome_fifo); 
+
+	if (try_to_delete_fifo == -1){ // Em caso de erro
+		if(errno != ENOENT){ // Apenas tratamos os erros em que não sejam ligados a condição de não haver ainda o FIFO.
+			fprintf(stderr, "Erro na exclusão do FIFO %s \n", strerror(errno));
+			return 1;
+		}
+	 }
+	return 0;
+}
+
 int main(int argc, char **argv){
 	DataCenter dc;
-	datacenter_init(&dc);
 	// Alterando argc para que ele verifique se foram recebidos 7 argumentos, pois o vetor tem 8 com ./cloudIST
 	if (argc != 8) {
-    fprintf(stderr, "Usage: %s <servers> <ram> <disk> <cpus> <local_cores> <max_clients> <register_fifo>\n", argv[0]); 
-    return 1;
-  }
-
+		fprintf(stderr, "Usage: %s <servers> <ram> <disk> <cpus> <local_cores> <max_clients> <register_fifo>\n", argv[0]); 
+		return 1;
+	}
+	
 	size_t servers;
 	size_t ram;
 	size_t disk;	
 	double cpu;
 	size_t local_cores;
 	size_t max_clients;
+	const char * nome_do_FIFO_de_registro = argv[7];
 	
-  	// Cada parse devolve 0 se a conversão correu bem e 1 se falhou
+	
+	
+	
+	// Cada parse devolve 0 se a conversão correu bem e 1 se falhou
 	// O parse converte texto em número.
 	if (parse_size_t_arg(argv[1], &servers) != 0 ||
-			parse_size_t_arg(argv[2], &ram) != 0 ||
-			parse_size_t_arg(argv[3], &disk) != 0 ||
-			parse_double_arg(argv[4], &cpu) != 0 ||
-			parse_size_t_arg(argv[5], &local_cores) != 0 || local_cores == 0 || // 0 cores não faz sentido
-			parse_size_t_arg(argv[6], &max_clients) != 0 || max_clients == 0) // 0 cliets, não haverá nenhuma máquina trabalhadora
-			{ 
+	parse_size_t_arg(argv[2], &ram) != 0 ||
+	parse_size_t_arg(argv[3], &disk) != 0 ||
+	parse_double_arg(argv[4], &cpu) != 0 ||
+	parse_size_t_arg(argv[5], &local_cores) != 0 || local_cores == 0 || // 0 cores não faz sentido
+	parse_size_t_arg(argv[6], &max_clients) != 0 || max_clients == 0) // 0 cliets, não haverá nenhuma máquina trabalhadora
+	{ 
 		fprintf(stderr, "Invalid command line arguments.\n");
 		return 1;
 	}
+	
+	if (strlen(nome_do_FIFO_de_registro) >= MAX_PIPE_PATH_LENGTH){ // Tamanho máximo do FIFO é de 40 bytes/chars
+		fprintf(stderr, "Invalid FIFO max size, must be up to 40 including the terminator byte.\n");
+		return 1;
+	}
+	
+	// Tentamos sempre apagar o FIFO em caso de já termos ele criado antes
+	int result_limpeza_fifo = limpeza_fifo(nome_do_FIFO_de_registro);
+	
+	if (result_limpeza_fifo == 1){
+		return 1;
+	}
+	
+	int resultado_mkfifo = mkfifo(nome_do_FIFO_de_registro, 0600); // -> 0600 (Permisões) Dono lê e escreve, outros e grupo não podem nem ler nem escrever
+	
+	if (resultado_mkfifo == -1){
+		fprintf(stderr, "Error creating a FIFO. %s\n", strerror(errno));
+		return 1;
+	}
 
+	datacenter_init(&dc); // Teve que ser movido para cá pelo fato de que há verificações a serem feitas antes dele
+	
 	dc.local_cores = local_cores;
-
+	
 	Resources resources = {
     .ram = ram,
     .disk = disk,
@@ -156,11 +197,65 @@ int main(int argc, char **argv){
 
 	if(datacenter_configure(&dc, servers, &resources) != 0){
 		fprintf(stderr, "Failed to configure Data Center.\n");
+		limpeza_fifo(nome_do_FIFO_de_registro);
 		datacenter_destroy(&dc);
 		return 1;
 	}
 
+	int fd_fifo_registo = open(nome_do_FIFO_de_registro, O_RDONLY);
+
+	if (fd_fifo_registo < 0){
+		fprintf(stderr, "Failed to open the fifo. %s\n", strerror(errno));
+		limpeza_fifo(nome_do_FIFO_de_registro);
+		datacenter_destroy(&dc);
+		return 1;
+	}
 	
+	// Leitura do OP_CODE
+	char OP_CODE;
+
+	int result_read_OPCODE = read_all(fd_fifo_registo, &OP_CODE, 1); // O terceiro argumento size é 1 por que o OP_CODE tem tamanho 1
+
+	if (result_read_OPCODE != 1){
+		fprintf(stderr, "Failed to read the OP_CODE\n");
+		close(fd_fifo_registo);
+		limpeza_fifo(nome_do_FIFO_de_registro);
+		datacenter_destroy(&dc);
+		return 1;
+	}
+
+	if (OP_CODE == CONNECT){ // Connect
+
+		char pipe_client_pedidos[MAX_PIPE_PATH_LENGTH];
+		char pipe_client_respostas[MAX_PIPE_PATH_LENGTH];
+		unsigned int client_id;
+	
+		int result_read_pipe_pedidos = read_all(fd_fifo_registo, pipe_client_pedidos, sizeof pipe_client_pedidos);
+		int result_read_pipe_respostas = read_all(fd_fifo_registo, pipe_client_respostas, sizeof pipe_client_respostas);
+		int result_read_client_id = read_all(fd_fifo_registo,&client_id, sizeof client_id);
+
+		if (result_read_pipe_pedidos !=1 || result_read_pipe_respostas != 1 || result_read_client_id != 1){
+		fprintf(stderr, "Failed to read the connect request\n");
+		close(fd_fifo_registo);
+		limpeza_fifo(nome_do_FIFO_de_registro);
+		datacenter_destroy(&dc);
+		return 1;
+		}
+
+		printf("Pipe pedidos: %s\n", pipe_client_pedidos);
+		printf("Pipe respostas: %s\n", pipe_client_respostas);
+		printf("Client ID: %u\n", client_id);
+
+	}
+	else { // Em caso de que não seja um connect
+		
+		fprintf(stderr, "OP_CODE is different than 1 = CONNECT.\n");
+		close(fd_fifo_registo);
+		limpeza_fifo(nome_do_FIFO_de_registro);
+		datacenter_destroy(&dc);
+		return 1;
+	}
+
 	// //2. Criando as threads
 	// pthread_t threads[max_threads]; // Um array com uma posição por thread exemplo: se max_threads = 2 -> threads[0] threads[1] threads[2]
 
@@ -185,7 +280,8 @@ int main(int argc, char **argv){
 	// 	pthread_join(threads[k], NULL);
 	// }
 
-	
+	close(fd_fifo_registo);
+	limpeza_fifo(nome_do_FIFO_de_registro);
 	datacenter_destroy(&dc);
 	return 0;
 
