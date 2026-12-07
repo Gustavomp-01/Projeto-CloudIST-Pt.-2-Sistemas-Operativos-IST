@@ -7,3 +7,6 @@
 
 # Executable 
 cloudIST
+
+client/client
+client/*.o
