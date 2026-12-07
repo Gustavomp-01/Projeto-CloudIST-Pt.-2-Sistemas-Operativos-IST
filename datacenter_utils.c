@@ -290,6 +290,8 @@ void spawn_vm_child(VM *vm, const char *limite) {
 
 
 
+	// Fazer Change_DIR
+
 	// exec do pacote CPULIMIT
 	//execlp(1º Programa a exec, 2º o argv[0] do programa novo, 3º -q (quiet) não escreve mensagens de estado
 	//execlp(4º -f (Foreground) o cpulimit fica a correr a espera que o programa a vm acabe, 5º e 6º -l e limite a percentagem máxima de CPU)
