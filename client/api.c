@@ -194,7 +194,6 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
 
 int cloudIst_disconnect(void){
     
-
     char OP_CODE = DISCONNECT;
 
     int result_write_all = write_all(fd_pipe_pedidos, &OP_CODE, sizeof(OP_CODE));
@@ -221,9 +220,51 @@ int cloudIst_disconnect(void){
 }
 
 int cloudIst_define(VMType vm_type) {
-    (void) vm_type;
-    //TODO: send define command to the server (through the request pipe) and wait for the response (through the response pipe)
-    printf("Implement me pls\n");
+    
+    // Montagem da mensagem
+
+    // Total do buffer = 2.113 bytes
+    char buffer_mensagem[1 + MAX_STRING_SIZE + MAX_PATH_SIZE + MAX_PATH_SIZE + sizeof(size_t) + sizeof(size_t) + sizeof(double)] = {0};
+    int pos_OPCODE = 0;
+    int pos_IdVm = 1;
+    int pos_InputFolder = 41;
+    size_t pos_execpath = 1065;
+    size_t pos_ram = 2089;
+    size_t pos_disk = 2097;
+    size_t pos_cpu = 2105;
+
+    buffer_mensagem[pos_OPCODE] = DEFINE;
+
+    memcpy(&buffer_mensagem[pos_IdVm], vm_type.id, MAX_STRING_SIZE);
+    memcpy(&buffer_mensagem[pos_InputFolder], vm_type.input_folder, MAX_PATH_SIZE);
+    memcpy(&buffer_mensagem[pos_execpath], vm_type.exec_path, MAX_PATH_SIZE);
+    memcpy(&buffer_mensagem[pos_ram], &vm_type.required.ram, sizeof(size_t));
+    memcpy(&buffer_mensagem[pos_disk], &vm_type.required.disk, sizeof(size_t));
+    memcpy(&buffer_mensagem[pos_cpu], &vm_type.required.cpu, sizeof(double));
+
+    // Envio da mensagem
+    int result_write_all = write_all(fd_pipe_pedidos, buffer_mensagem, sizeof(buffer_mensagem));
+
+    if (result_write_all == -1){
+        fprintf(stderr, "Unable to write on the pipe !\n");
+        return 1;
+    }
+
+    // Leitura da resposta
+
+    char result;
+
+    int result_read_result = read_all(fd_pipe_respostas, &result, sizeof(result));
+
+    if(result_read_result <= 0){
+        fprintf(stderr, "Unable to read from the pipe !\n");
+        return 1;
+    }
+
+    if (result != 0){
+        fprintf(stderr, "Unexpected answer from the server !\n");
+        return 1;
+    }
     return 0;
 }
 

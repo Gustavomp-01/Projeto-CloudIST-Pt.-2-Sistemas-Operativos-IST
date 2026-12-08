@@ -147,6 +147,45 @@ static void atender_sessao(DataCenter *dc, int fd_pipe_pedidos, int fd_pipe_resp
 			case DISCONNECT:
 				printf("Client %u disconnected\n", client_id);
 				return;
+
+			case DEFINE: {
+				VMType vmtype;
+				int result_read_IdVm = read_all(fd_pipe_pedidos, vmtype.id, sizeof(vmtype.id));
+				int result_read_inputfolder = read_all(fd_pipe_pedidos, vmtype.input_folder, sizeof(vmtype.input_folder));
+				int result_read_execpath = read_all(fd_pipe_pedidos, vmtype.exec_path, sizeof(vmtype.exec_path));
+				int result_read_ram = read_all(fd_pipe_pedidos, &vmtype.required.ram, sizeof(vmtype.required.ram));
+				int result_read_disk = read_all(fd_pipe_pedidos, &vmtype.required.disk, sizeof(vmtype.required.disk));
+				int result_read_cpu = read_all(fd_pipe_pedidos, &vmtype.required.cpu, sizeof(vmtype.required.cpu));
+
+				if(result_read_IdVm != 1 || 
+					result_read_inputfolder != 1 || 
+					result_read_execpath != 1 || 
+					result_read_ram != 1 || 
+					result_read_disk != 1 ||
+					result_read_cpu != 1
+				){
+					fprintf(stderr, "Failed to read the pipe\n");
+					return;
+				}
+
+				if(datacenter_define_VM(dc, &vmtype) != 0){
+
+					fprintf(stderr, "Failed to define VM.\n");
+					char result = 1;
+					int result_write_all = write_all(fd_pipe_respostas,&result, sizeof(result));
+					if(result_write_all == -1){fprintf(stderr, "Failed to write on the pipe.\n"); return;}
+					break;
+				}
+
+				printf("Id : %s\n", vmtype.id);
+				char result = 0;
+				int result_write_all = write_all(fd_pipe_respostas,&result, sizeof(result));
+					if(result_write_all == -1){fprintf(stderr, "Failed to write on the pipe.\n"); return;}
+
+				break;
+			}
+				
+
 			default:
 				printf("Comando ainda não implementado\n");
 				break;
