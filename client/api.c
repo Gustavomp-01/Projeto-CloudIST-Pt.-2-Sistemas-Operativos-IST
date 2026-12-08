@@ -11,10 +11,11 @@
 
 #include "api.h"
 #include "parser.h"
+#include "filesystem.h"
 
 // Variáveis de estado de sessão
 static int fd_pipe_pedidos = -1; // -1 pipe ainda não está aberto
-static int fd_pipe_resposta = -1; // -1 pipe ainda não está aberto
+static int fd_pipe_respostas = -1; // -1 pipe ainda não está aberto
 static char pipe_client_pedidos[MAX_PIPE_PATH_LENGTH];
 static char pipe_client_respostas[MAX_PIPE_PATH_LENGTH];
 
@@ -65,9 +66,6 @@ static int limpeza_fifo(const char * nome_fifo){
 
 int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char const* server_pipe_path, unsigned int client_id) {
     
-    
-    (void) server_pipe_path;
-    (void) client_id;
 
     snprintf(pipe_client_pedidos, sizeof(pipe_client_pedidos), "%s", req_pipe_path); // Passando o valor de req_pipe_path para pipe_client_pedidos
     snprintf(pipe_client_respostas,sizeof(pipe_client_respostas), "%s", resp_pipe_path);// Passando o valor de resp_pipe_path para pipe_client_respostas
@@ -92,13 +90,97 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
 		return 1;
 	}
 
+    int fd_fifo_registo = open(server_pipe_path, O_WRONLY);
 
-    //TODO: create pipes and connect to the server through the server_pipe_path
-    printf("Connect: Implement me pls\n");
+    if (fd_fifo_registo < 0){
+		fprintf(stderr, "Failed to open the fifo. %s\n", strerror(errno));
+        limpeza_fifo(pipe_client_pedidos);
+        limpeza_fifo(pipe_client_respostas);
+		return 1;
+	}
 
-    // TODO: These values should be initialized with data received from the server
+    // Montagem da mensagem de CONNECT
+
+    // 1 Opcode 40 cada pipe e 4 unsigned int -> {0} põe os 85 bytes a 0
+    char buffer_mensagem[1+ MAX_PIPE_PATH_LENGTH+ MAX_PIPE_PATH_LENGTH + sizeof(unsigned int)] = {0}; // Tamanho da mensagem = 85 
+    int pos_OPCODE = 0;
+    int pos_pipe_pedidos = 1;
+    int pos_pipe_respostas = MAX_PIPE_PATH_LENGTH + 1;
+    int pos_clientID = (MAX_PIPE_PATH_LENGTH * 2) + 1;
+    buffer_mensagem[pos_OPCODE] = CONNECT;
+
+    memcpy(&buffer_mensagem[pos_pipe_pedidos], pipe_client_pedidos, MAX_PIPE_PATH_LENGTH);
+
+    memcpy(&buffer_mensagem[pos_pipe_respostas], pipe_client_respostas, MAX_PIPE_PATH_LENGTH);
+
+    memcpy(&buffer_mensagem[pos_clientID], &client_id, sizeof(unsigned int));
+
+    // Envio da mensagem CONNECT
+
+    int result_write_all = write_all(fd_fifo_registo, buffer_mensagem, sizeof(buffer_mensagem));
+
+    if (result_write_all == -1){
+        fprintf(stderr, "Failed to write the message\n");
+        close(fd_fifo_registo);
+        limpeza_fifo(pipe_client_pedidos);
+        limpeza_fifo(pipe_client_respostas);
+        return 1;
+    }
+
+    // Após a mensagem ser enviada podemos fechar o fifo registo
+    close(fd_fifo_registo);
+
+    // Abertura dos PIPES de pedidos e respostas -> ATENÇÃO NA ORDEM pois o OPEN é bloqueante
+
+    fd_pipe_pedidos = open(pipe_client_pedidos, O_WRONLY);
+
+    if (fd_pipe_pedidos < 0){
+		fprintf(stderr, "Failed to open the fifo. %s\n", strerror(errno));
+        limpeza_fifo(pipe_client_pedidos);
+        limpeza_fifo(pipe_client_respostas);
+		return 1;
+	}
+
+    fd_pipe_respostas = open(pipe_client_respostas, O_RDONLY);
+
+    if (fd_pipe_respostas < 0){
+		fprintf(stderr, "Failed to open the fifo. %s\n", strerror(errno));
+        close(fd_pipe_pedidos);
+        fd_pipe_pedidos = -1;
+        limpeza_fifo(pipe_client_pedidos);
+        limpeza_fifo(pipe_client_respostas);
+		return 1;
+	}
+
+    // Leitura da resposta do servidor
+
     size_t num_servers = 0, ram = 0, disk = 0;
     double cpus = 0.0;
+    char result;
+
+    int result_read_result = read_all(fd_pipe_respostas, &result, sizeof(result));
+    int result_read_numservers = read_all(fd_pipe_respostas, &num_servers, sizeof(num_servers));
+    int result_read_ram = read_all(fd_pipe_respostas, &ram, sizeof(ram));
+    int result_read_disk = read_all(fd_pipe_respostas, &disk, sizeof(disk));
+    int result_read_cpus = read_all(fd_pipe_respostas, &cpus, sizeof(cpus));
+
+    if(result_read_result != 1 || result_read_numservers != 1 || result_read_ram != 1 || result_read_disk != 1 || result_read_cpus != 1){
+        fprintf(stderr, "Failed to read the connect response.\n");
+        close(fd_pipe_pedidos);
+        close(fd_pipe_respostas);
+        limpeza_fifo(pipe_client_pedidos);
+        limpeza_fifo(pipe_client_respostas);
+        return 1;
+    }
+
+    if (result != 0){ // A resposta deve conter result como 0, se não houve algum erro no connect
+        fprintf(stderr, "Response invalid from the server !\n");
+        close(fd_pipe_pedidos);
+        close(fd_pipe_respostas);
+        limpeza_fifo(pipe_client_pedidos);
+        limpeza_fifo(pipe_client_respostas);
+        return 1;
+    }
 
     //Print server's specifications to stdout
     pretty_print_cloud_specs(num_servers, ram, disk, cpus);
