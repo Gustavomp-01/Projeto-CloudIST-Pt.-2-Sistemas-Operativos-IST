@@ -168,6 +168,8 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
         fprintf(stderr, "Failed to read the connect response.\n");
         close(fd_pipe_pedidos);
         close(fd_pipe_respostas);
+        fd_pipe_pedidos = -1;
+        fd_pipe_respostas = -1;
         limpeza_fifo(pipe_client_pedidos);
         limpeza_fifo(pipe_client_respostas);
         return 1;
@@ -177,6 +179,8 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
         fprintf(stderr, "Response invalid from the server !\n");
         close(fd_pipe_pedidos);
         close(fd_pipe_respostas);
+        fd_pipe_pedidos = -1;
+        fd_pipe_respostas = -1;
         limpeza_fifo(pipe_client_pedidos);
         limpeza_fifo(pipe_client_respostas);
         return 1;
@@ -189,9 +193,31 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
 
 
 int cloudIst_disconnect(void){
-    //TODO close pipes
-    printf("Implement me pls\n");
+    
+
+    char OP_CODE = DISCONNECT;
+
+    int result_write_all = write_all(fd_pipe_pedidos, &OP_CODE, sizeof(OP_CODE));
+
+    if (result_write_all == -1){
+        fprintf(stderr, "Couldn't write in the pipe pedidos!\n");
+        close(fd_pipe_pedidos);
+        close(fd_pipe_respostas);
+        fd_pipe_pedidos = -1;
+        fd_pipe_respostas = -1;
+        limpeza_fifo(pipe_client_pedidos);
+        limpeza_fifo(pipe_client_respostas);
+        return 1;
+    }
+
+    close(fd_pipe_pedidos);
+    close(fd_pipe_respostas);
+    fd_pipe_pedidos = -1;
+    fd_pipe_respostas = -1;
+    limpeza_fifo(pipe_client_pedidos);
+    limpeza_fifo(pipe_client_respostas);
     return 0;
+
 }
 
 int cloudIst_define(VMType vm_type) {

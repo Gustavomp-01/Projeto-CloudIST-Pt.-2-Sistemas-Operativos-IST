@@ -121,6 +121,40 @@
 
 // }
 
+static void atender_sessao(DataCenter *dc, int fd_pipe_pedidos, int fd_pipe_respostas, unsigned int client_id){
+
+	(void) dc;
+	(void) fd_pipe_respostas;
+	
+
+	while(1){
+		// Leitura do OP_CODE
+		char OP_CODE;
+
+		int result_read_OPCODE = read_all(fd_pipe_pedidos, &OP_CODE, 1); // O terceiro argumento size é 1 por que o OP_CODE tem tamanho 1
+
+		if (result_read_OPCODE < 0){
+			fprintf(stderr, "Failed to read the OP_CODE\n");
+			return;
+		}
+
+		if (result_read_OPCODE == 0){
+			fprintf(stdout,"Nothing more to read on the OP_CODE\n");
+			return;
+		}
+
+		switch (OP_CODE){
+			case DISCONNECT:
+				printf("Client %u disconnected\n", client_id);
+				return;
+			default:
+				printf("Comando ainda não implementado\n");
+				break;
+		}
+		
+	}
+}
+
 static int limpeza_fifo(const char * nome_fifo){
 
 	int try_to_delete_fifo = unlink(nome_fifo); 
@@ -224,11 +258,14 @@ int main(int argc, char **argv){
 		return 1;
 	}
 
+	// Variáveis do PIPE
+
+	char pipe_client_pedidos[MAX_PIPE_PATH_LENGTH];
+	char pipe_client_respostas[MAX_PIPE_PATH_LENGTH];
+	unsigned int client_id;
+
 	if (OP_CODE == CONNECT){ // Connect
 
-		char pipe_client_pedidos[MAX_PIPE_PATH_LENGTH];
-		char pipe_client_respostas[MAX_PIPE_PATH_LENGTH];
-		unsigned int client_id;
 	
 		int result_read_pipe_pedidos = read_all(fd_fifo_registo, pipe_client_pedidos, sizeof pipe_client_pedidos);
 		int result_read_pipe_respostas = read_all(fd_fifo_registo, pipe_client_respostas, sizeof pipe_client_respostas);
@@ -247,6 +284,7 @@ int main(int argc, char **argv){
 		printf("Client ID: %u\n", client_id);
 
 	}
+
 	else { // Em caso de que não seja um connect
 		
 		fprintf(stderr, "OP_CODE is different than 1 = CONNECT.\n");
@@ -255,6 +293,64 @@ int main(int argc, char **argv){
 		datacenter_destroy(&dc);
 		return 1;
 	}
+
+	// Abertura dos PIPES de pedidos e respostas -> ATENÇÃO NA ORDEM pois o OPEN é bloqueante
+
+	int fd_pipe_pedidos = open(pipe_client_pedidos, O_RDONLY);
+
+	if (fd_pipe_pedidos < 0){
+		fprintf(stderr, "Couldn't open the pipe pedidos !\n");
+		close(fd_fifo_registo);
+		limpeza_fifo(nome_do_FIFO_de_registro);
+		datacenter_destroy(&dc);
+		return 1;
+	}
+
+	int fd_pipe_respostas = open(pipe_client_respostas, O_WRONLY);
+
+	if(fd_pipe_respostas < 0){
+		fprintf(stderr, "Couldn't open the pipe respostas !\n");
+		close(fd_pipe_pedidos);
+		close(fd_fifo_registo);
+		limpeza_fifo(nome_do_FIFO_de_registro);
+		datacenter_destroy(&dc);
+		return 1;
+	}
+
+	// Montagem da mensagem resposta
+
+	char buffer_mensagem[1 + (sizeof(size_t) * 3) + sizeof(double)] = {0}; // Total = 1 + 8 + 8 + 8 + 8 = 33 bytes
+	int pos_result = 0;
+	int pos_numservers = 1;
+	size_t pos_ram = sizeof(size_t) + 1;
+	size_t pos_disk = (sizeof(size_t) * 2) + 1;
+	size_t pos_cpu = (sizeof(size_t) * 3) + 1;
+
+	char result = 0;
+	buffer_mensagem[pos_result] = result;
+
+	memcpy(&buffer_mensagem[pos_numservers], &servers, sizeof(servers));
+	memcpy(&buffer_mensagem[pos_ram], &ram, sizeof(ram));
+	memcpy(&buffer_mensagem[pos_disk], &disk, sizeof(disk));
+	memcpy(&buffer_mensagem[pos_cpu], &cpu, sizeof(cpu));
+	
+	// Envio da mensagem resposta
+
+	int result_write_all = write_all(fd_pipe_respostas,buffer_mensagem, sizeof(buffer_mensagem));
+
+	if (result_write_all == -1){
+		fprintf(stderr, "Couldn't write in the pipe respostas !\n");
+		close(fd_pipe_pedidos);
+		close(fd_pipe_respostas);
+		close(fd_fifo_registo);
+		limpeza_fifo(nome_do_FIFO_de_registro);
+		datacenter_destroy(&dc);
+		return 1;
+	}
+
+	atender_sessao(&dc,fd_pipe_pedidos,fd_pipe_respostas,client_id);
+
+
 
 	// //2. Criando as threads
 	// pthread_t threads[max_threads]; // Um array com uma posição por thread exemplo: se max_threads = 2 -> threads[0] threads[1] threads[2]
@@ -281,9 +377,10 @@ int main(int argc, char **argv){
 	// }
 
 	close(fd_fifo_registo);
+	close(fd_pipe_pedidos);
+	close(fd_pipe_respostas);
 	limpeza_fifo(nome_do_FIFO_de_registro);
 	datacenter_destroy(&dc);
 	return 0;
-
 }
 
