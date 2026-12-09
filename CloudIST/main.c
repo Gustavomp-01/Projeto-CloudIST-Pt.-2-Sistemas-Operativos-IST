@@ -127,6 +127,8 @@ static void atender_sessao(DataCenter *dc, int fd_pipe_pedidos, int fd_pipe_resp
 	(void) fd_pipe_respostas;
 	
 
+	int contador_reservas = 0;
+
 	while(1){
 		// Leitura do OP_CODE
 		char OP_CODE;
@@ -149,6 +151,7 @@ static void atender_sessao(DataCenter *dc, int fd_pipe_pedidos, int fd_pipe_resp
 				return;
 
 			case DEFINE: {
+
 				VMType vmtype;
 				int result_read_IdVm = read_all(fd_pipe_pedidos, vmtype.id, sizeof(vmtype.id));
 				int result_read_inputfolder = read_all(fd_pipe_pedidos, vmtype.input_folder, sizeof(vmtype.input_folder));
@@ -185,6 +188,84 @@ static void atender_sessao(DataCenter *dc, int fd_pipe_pedidos, int fd_pipe_resp
 				break;
 			}
 				
+			case RESERVE:{
+
+				Reservation reservation = {0};
+
+				int result_read_resId = read_all(fd_pipe_pedidos, &reservation.id, sizeof(reservation.id));
+				int result_read_itemscount = read_all(fd_pipe_pedidos, &reservation.items_count, sizeof(reservation.items_count));
+
+				if (result_read_resId != 1 || result_read_itemscount != 1){
+					fprintf(stderr, "Failed to read the pipe\n");
+					return;
+				}
+
+				if (reservation.items_count > MAX_RESERVATIONS_ITEMS){
+					fprintf(stderr, "The maximum amount of items is 32 !\n");
+					return;
+				}
+
+				if (reservation.items_count == 0){
+					fprintf(stderr, "Quantidade de tipos de VM inválida, precisa ser maior que 0 e no máximo até 32 !\n");
+					return;
+				}
+
+				// LOOP de leitura dos itens
+
+				for (size_t i = 0; i < reservation.items_count; i++){
+
+					int result_read_vmtypeId = read_all(fd_pipe_pedidos, &reservation.items[i].vm_type_id, sizeof(reservation.items[i].vm_type_id));
+					int result_read_amount = read_all(fd_pipe_pedidos, &reservation.items[i].amount, sizeof(reservation.items[i].amount));
+					int result_read_serverId = read_all(fd_pipe_pedidos, &reservation.items[i].server_id, sizeof(reservation.items[i].server_id));
+
+					if (result_read_vmtypeId != 1 || result_read_amount != 1 || result_read_serverId != 1){
+						fprintf(stderr, "Failed to read the pipe\n");
+						return;
+					}
+				}
+
+				
+
+				if (contador_reservas > 0){
+
+					fprintf(stderr, "Número máximo de reservas por sessão atingido.\n");
+
+					char result = 1;
+
+					int result_write_all = write_all(fd_pipe_respostas,&result, sizeof(result));
+
+					if(result_write_all == -1){fprintf(stderr, "Failed to write on the pipe.\n"); return;}
+
+					break;
+					
+				}
+
+				if (datacenter_reserve(dc, &reservation) != 0) { // Em caso de erro
+
+					fprintf(stderr, "Failed to reserve VMs.\n");
+
+					char result = 1;
+
+					int result_write_all = write_all(fd_pipe_respostas,&result, sizeof(result));
+
+					if(result_write_all == -1){fprintf(stderr, "Failed to write on the pipe.\n"); return;}
+
+					break;	
+				}
+
+				contador_reservas++;
+
+				// Em caso de sucesso
+
+				char result = 0;
+
+				int result_write_all = write_all(fd_pipe_respostas,&result, sizeof(result));
+
+				if(result_write_all == -1){fprintf(stderr, "Failed to write on the pipe.\n"); return;}
+
+				break;
+			}
+
 
 			default:
 				printf("Comando ainda não implementado\n");

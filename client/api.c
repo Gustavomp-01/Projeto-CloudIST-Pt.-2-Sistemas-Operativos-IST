@@ -269,10 +269,50 @@ int cloudIst_define(VMType vm_type) {
 }
 
 int cloudIst_reserve(Reservation reservation) {
-    (void) reservation;
-    //TODO: send reserve command to the server (through the request pipe) and wait for the response (through the response pipe)
-    printf("Implement me pls\n");
+    
+    // Montagem e envio da mensagem
+
+    char OP_CODE = RESERVE;
+
+    int result_write_OPCODE = write_all(fd_pipe_pedidos, &OP_CODE,sizeof(OP_CODE));
+    int result_write_resID = write_all(fd_pipe_pedidos, &reservation.id, sizeof(reservation.id));
+    int result_write_itemcount = write_all(fd_pipe_pedidos,&reservation.items_count, sizeof(reservation.items_count));
+
+    if (result_write_OPCODE == -1 || result_write_resID == -1 || result_write_itemcount == -1 ){
+        fprintf(stderr, "Unable to write on the pipe !\n");
+        return 1;
+    }
+
+    // LOOP para cada vm
+    for (size_t i = 0; i < reservation.items_count; i++){
+
+        int result_write_vmtypeID = write_all(fd_pipe_pedidos, &reservation.items[i].vm_type_id, sizeof(reservation.items[i].vm_type_id));
+        int result_write_amount = write_all(fd_pipe_pedidos, &reservation.items[i].amount, sizeof(reservation.items[i].amount));
+        int result_write_serverId = write_all(fd_pipe_pedidos, &reservation.items[i].server_id, sizeof(reservation.items[i].server_id));
+
+        if (result_write_vmtypeID == -1 || result_write_amount == -1 || result_write_serverId == -1){
+            fprintf(stderr, "Unable to write on the pipe !\n");
+            return 1;
+        }
+    }
+    
+    // Leitura da resposta
+
+    char result;
+
+    int result_read_result = read_all(fd_pipe_respostas, &result, sizeof(result));
+
+    if(result_read_result <= 0){
+        fprintf(stderr, "Unable to read from the pipe !\n");
+        return 1;
+    }
+
+    if (result != 0){
+        fprintf(stderr, "Unexpected answer from the server !\n");
+        return 1;
+    }
     return 0;
+    
 }
 
 int cloudIst_run(char *reservation_id) {
