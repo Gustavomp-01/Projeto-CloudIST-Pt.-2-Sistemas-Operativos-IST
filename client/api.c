@@ -316,10 +316,36 @@ int cloudIst_reserve(Reservation reservation) {
 }
 
 int cloudIst_run(char *reservation_id) {
-    (void) reservation_id;
-    //TODO: send run/arranca command to the server (through the request pipe) and wait for the response (through the response pipe)
-    printf("Implement me pls\n");
+    
+    // Montagem e envio da mensagem
+
+    char OP_CODE = EXE;
+
+    int result_write_OPCODE = write_all(fd_pipe_pedidos, &OP_CODE, sizeof(OP_CODE));
+    int result_write_resId = write_all(fd_pipe_pedidos, reservation_id, MAX_STRING_SIZE);
+
+    if (result_write_OPCODE == -1 || result_write_resId == -1){
+            fprintf(stderr, "Unable to write on the pipe !\n");
+            return 1;
+    }
+
+    // Leitura da resposta
+
+    char result;
+
+    int result_read_result = read_all(fd_pipe_respostas, &result, sizeof(result));
+
+    if(result_read_result <= 0){
+        fprintf(stderr, "Unable to read from the pipe !\n");
+        return 1;
+    }
+
+    if (result != 0){
+        fprintf(stderr, "Unexpected answer from the server !\n");
+        return 1;
+    }
     return 0;
+
 }
 
 int cloudIst_list_vms() {

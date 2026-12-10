@@ -123,10 +123,6 @@
 
 static void atender_sessao(DataCenter *dc, int fd_pipe_pedidos, int fd_pipe_respostas, unsigned int client_id){
 
-	(void) dc;
-	(void) fd_pipe_respostas;
-	
-
 	int contador_reservas = 0;
 
 	while(1){
@@ -171,6 +167,10 @@ static void atender_sessao(DataCenter *dc, int fd_pipe_pedidos, int fd_pipe_resp
 					return;
 				}
 
+				vmtype.id[MAX_STRING_SIZE - 1] = '\0';
+				vmtype.input_folder[MAX_PATH_SIZE - 1] = '\0';
+				vmtype.exec_path[MAX_PATH_SIZE - 1] = '\0';
+
 				if(datacenter_define_VM(dc, &vmtype) != 0){
 
 					fprintf(stderr, "Failed to define VM.\n");
@@ -180,7 +180,7 @@ static void atender_sessao(DataCenter *dc, int fd_pipe_pedidos, int fd_pipe_resp
 					break;
 				}
 
-				printf("Id : %s\n", vmtype.id);
+				
 				char result = 0;
 				int result_write_all = write_all(fd_pipe_respostas,&result, sizeof(result));
 					if(result_write_all == -1){fprintf(stderr, "Failed to write on the pipe.\n"); return;}
@@ -199,6 +199,8 @@ static void atender_sessao(DataCenter *dc, int fd_pipe_pedidos, int fd_pipe_resp
 					fprintf(stderr, "Failed to read the pipe\n");
 					return;
 				}
+
+				reservation.id[MAX_STRING_SIZE - 1] = '\0';
 
 				if (reservation.items_count > MAX_RESERVATIONS_ITEMS){
 					fprintf(stderr, "The maximum amount of items is 32 !\n");
@@ -222,6 +224,8 @@ static void atender_sessao(DataCenter *dc, int fd_pipe_pedidos, int fd_pipe_resp
 						fprintf(stderr, "Failed to read the pipe\n");
 						return;
 					}
+
+					reservation.items[i].vm_type_id[MAX_STRING_SIZE - 1] = '\0';
 				}
 
 				
@@ -266,7 +270,41 @@ static void atender_sessao(DataCenter *dc, int fd_pipe_pedidos, int fd_pipe_resp
 				break;
 			}
 
+			case EXE:{
+				char reservation_id[MAX_STRING_SIZE];
 
+				int result_read_reservationId = read_all(fd_pipe_pedidos, &reservation_id, sizeof(reservation_id));
+				
+				reservation_id[MAX_STRING_SIZE - 1] = '\0'; // Põe o byte terminador
+
+				if (result_read_reservationId != 1){
+					fprintf(stderr, "Failed to read the reservation Id.\n");
+					return;
+				}
+
+				if (datacenter_execute(dc, reservation_id) != 0) {
+
+ 					fprintf(stderr, "Failed to execute reservation.\n");
+
+ 					char result = 1;
+
+					int result_write_all = write_all(fd_pipe_respostas,&result, sizeof(result));
+
+					if(result_write_all == -1){fprintf(stderr, "Failed to write on the pipe.\n"); return;}
+
+					break;
+				}
+
+				char result = 0;
+				
+				int result_write_all = write_all(fd_pipe_respostas,&result, sizeof(result));
+
+				if(result_write_all == -1){fprintf(stderr, "Failed to write on the pipe.\n"); return;}
+
+				break;
+
+			}
+				
 			default:
 				printf("Comando ainda não implementado\n");
 				break;
@@ -398,6 +436,9 @@ int main(int argc, char **argv){
 		datacenter_destroy(&dc);
 		return 1;
 		}
+
+		pipe_client_pedidos[MAX_PIPE_PATH_LENGTH -1] = '\0';
+		pipe_client_respostas[MAX_PIPE_PATH_LENGTH -1] = '\0';
 
 		printf("Pipe pedidos: %s\n", pipe_client_pedidos);
 		printf("Pipe respostas: %s\n", pipe_client_respostas);
