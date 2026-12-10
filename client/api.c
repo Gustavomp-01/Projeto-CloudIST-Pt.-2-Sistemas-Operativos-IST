@@ -349,10 +349,74 @@ int cloudIst_run(char *reservation_id) {
 }
 
 int cloudIst_list_vms() {
-    //TODO: send List command to the server (through the request pipe) and wait for the response (through the response pipe)
-    printf("Implement me pls\n");
+    
+    // Mota o envio da mensagem
+    char OP_CODE = LIST;
 
-    //TODO: dont forget to print output to stdout using the format from function print_vm()
+    int result_write_OPCODE = write_all(fd_pipe_pedidos, &OP_CODE, sizeof(OP_CODE));
+
+    if (result_write_OPCODE == -1){
+            fprintf(stderr, "Unable to write on the pipe !\n");
+            return 1;
+    }
+
+    //Leitura da resposta
+
+    char result;
+
+    int result_read_result = read_all(fd_pipe_respostas, &result, sizeof(result));
+
+    if(result_read_result <= 0){
+        fprintf(stderr, "Unable to read from the pipe !\n");
+        return 1;
+    }
+
+    if (result != 0){
+        fprintf(stderr, "Unexpected answer from the server !\n");
+        return 1;
+    }
+
+    size_t num_vms;
+
+    int result_read_numvms = read_all(fd_pipe_respostas, &num_vms, sizeof(num_vms));
+
+    if (result_read_numvms <= 0){
+        fprintf(stderr, "Unable to read from the pipe !\n");
+        return 1;
+    }
+
+    char vm_id[MAX_VM_ID_STRING] = {0};
+    char vmtype_id[MAX_STRING_SIZE] = {0};
+    int client_id = 0;
+    size_t server_id = 0;
+    char vm_state = 0;
+
+    for (size_t i = 0; i < num_vms; i++){
+
+        int result_read_vm_Id = read_all(fd_pipe_respostas, vm_id, MAX_VM_ID_STRING);
+        int result_read_vmtype_id = read_all(fd_pipe_respostas, vmtype_id, MAX_STRING_SIZE);
+        int result_read_clientId = read_all(fd_pipe_respostas, &client_id, sizeof(int));
+        int result_read_serverId = read_all(fd_pipe_respostas, &server_id, sizeof(size_t));
+        int result_read_vmstate = read_all(fd_pipe_respostas, &vm_state, sizeof(vm_state));
+
+        if (result_read_vm_Id <= 0 || 
+            result_read_vmtype_id <= 0 || 
+            result_read_clientId <= 0 ||
+            result_read_serverId <= 0 ||
+            result_read_vmstate <= 0){
+
+                fprintf(stderr, "Unable to read from the pipe !\n");
+                return 1;
+            }
+
+            vm_id[MAX_VM_ID_STRING - 1] = '\0';
+            vmtype_id[MAX_STRING_SIZE -1] = '\0';
+
+            (void)client_id; // ClientId é lido para o pipe não ficar desalinhado e não é usado no print, por isso o void
+
+            print_vm(vm_id, vmtype_id, server_id, vm_state);
+
+    }
     return 0;
 }
 

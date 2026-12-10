@@ -27,6 +27,7 @@ typedef struct Server Server;
 
 typedef struct VM {
   char id[MAX_VM_ID_STRING]; // VM id. eg: "R1_V1_1"
+  int client_id;
   VMType *type;   // VM type.
   Server *server; // Server where the VM is placed.
   pid_t pid;      // PID of executable file.
@@ -58,6 +59,7 @@ typedef struct ReservationPair {
 
 typedef struct Reservation {
 	char id[MAX_STRING_SIZE];                       // id of reservation.
+    int client_id;
 
 	ReservationItem items[MAX_RESERVATIONS_ITEMS];  // List of reservations items 
     size_t items_count;

@@ -192,6 +192,8 @@ static void atender_sessao(DataCenter *dc, int fd_pipe_pedidos, int fd_pipe_resp
 
 				Reservation reservation = {0};
 
+				reservation.client_id = (int) client_id; // cast: client_id da sessão é unsigned int, mas o protocolo do LIST envia int
+
 				int result_read_resId = read_all(fd_pipe_pedidos, &reservation.id, sizeof(reservation.id));
 				int result_read_itemscount = read_all(fd_pipe_pedidos, &reservation.items_count, sizeof(reservation.items_count));
 
@@ -302,6 +304,34 @@ static void atender_sessao(DataCenter *dc, int fd_pipe_pedidos, int fd_pipe_resp
 				if(result_write_all == -1){fprintf(stderr, "Failed to write on the pipe.\n"); return;}
 
 				break;
+
+			}
+
+			case LIST:{
+
+				pthread_mutex_lock(&dc->mutex); // Fazemos o lock, pois a thread vigia pode fechar uma vm a qualquer momento
+
+				// Contagem de vms
+
+				size_t total_hosted_vms = 0;
+
+				for (size_t i = 0; i < dc->num_servers; i++){
+
+					total_hosted_vms = total_hosted_vms + (dc->servers[i].num_hosted_vms);
+				}
+
+				// Envio da resposta
+
+				char result = 0;
+
+				int result_write_all = write_all(fd_pipe_respostas,&result, sizeof(result));
+
+				int result_write_numvms = write_all(fd_pipe_respostas, &total_hosted_vms, sizeof(total_hosted_vms));
+
+				if(result_write_all == -1 || result_write_numvms == -1){
+					fprintf(stderr, "Failed to write on the pipe.\n"); 
+					pthread_mutex_unlock(&dc->mutex);
+					return;}
 
 			}
 				
