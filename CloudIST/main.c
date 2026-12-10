@@ -331,9 +331,37 @@ static void atender_sessao(DataCenter *dc, int fd_pipe_pedidos, int fd_pipe_resp
 				if(result_write_all == -1 || result_write_numvms == -1){
 					fprintf(stderr, "Failed to write on the pipe.\n"); 
 					pthread_mutex_unlock(&dc->mutex);
-					return;}
+					return;
+				}
 
+				for (size_t i = 0; i < dc->num_servers; i++){
+					for (size_t j = 0; j < dc->servers[i].num_hosted_vms; j++){
+							VM *atual = dc->servers[i].hosted_vms[j];
+
+							char state_vm = (char) atual->state;
+
+							int result_write_vm_id = write_all(fd_pipe_respostas, atual->id, MAX_VM_ID_STRING);
+							int result_write_vm_type_id = write_all(fd_pipe_respostas, atual->type->id, MAX_STRING_SIZE);
+							int result_write_clientid = write_all(fd_pipe_respostas, &atual->client_id, sizeof(int));
+							int result_write_serverID = write_all(fd_pipe_respostas, &atual->server->id, sizeof(size_t));
+							int result_write_vm_state = write_all(fd_pipe_respostas, &state_vm, sizeof(char));
+
+							if (result_write_vm_id == -1 ||
+								result_write_vm_type_id == -1||
+								result_write_clientid == -1||
+								result_write_serverID == -1 ||
+								result_write_vm_state == -1){
+
+									fprintf(stderr, "Failed to write on the pipe.\n"); 
+									pthread_mutex_unlock(&dc->mutex);
+									return;
+								}
+						}
+				}
+				pthread_mutex_unlock(&dc->mutex);
+				break;
 			}
+
 				
 			default:
 				printf("Comando ainda não implementado\n");
