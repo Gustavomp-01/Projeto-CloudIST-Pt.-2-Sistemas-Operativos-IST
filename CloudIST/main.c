@@ -121,6 +121,32 @@
 
 // }
 
+// Armazena os dados necessários do pedido
+
+typedef struct pedido{
+	char pipe_client_pedidos[MAX_PIPE_PATH_LENGTH];
+	char pipe_client_respostas[MAX_PIPE_PATH_LENGTH];
+	unsigned int client_id;
+} Pedido;
+
+typedef struct buffer_pedidos{
+
+	Pedido pedidos[BUFFER_SIZE_PEDIDOS]; // Array que cabem 16 pedidos
+	size_t indice_escrita;
+	size_t indice_leitura;
+	size_t contador; 
+
+	pthread_mutex_t mutex;
+	pthread_cond_t cond_tem_espaco;
+	pthread_cond_t cond_tem_pedidos;
+
+}Buffer_pedidos;
+
+typedef struct worker_args{
+	DataCenter *dc;
+	Buffer_pedidos *buffer;
+}Worker_args;
+
 static void atender_sessao(DataCenter *dc, int fd_pipe_pedidos, int fd_pipe_respostas, unsigned int client_id){
 
 	int contador_reservas = 0;
@@ -371,6 +397,91 @@ static void atender_sessao(DataCenter *dc, int fd_pipe_pedidos, int fd_pipe_resp
 	}
 }
 
+static void *worker(void *arg){ // Worker fica atendendo a todos os clientes no buffer
+
+	Worker_args *a = (Worker_args *)arg;
+
+	
+	while(1){
+		
+		pthread_mutex_lock(&a->buffer->mutex);
+
+		while(a->buffer->contador == 0){ // While de espera, enquanto o contador do buffer for 0 ele espera
+			pthread_cond_wait(&a->buffer->cond_tem_pedidos, &a->buffer->mutex); // Solta o mutex para não termos deadlock
+		}
+
+		// Quando sai do while é por que há pelo menos um pedido
+
+		// Copia o pedido atual para uma variável local do worker
+		Pedido pedido_atual = a->buffer->pedidos[a->buffer->indice_leitura]; 
+		
+		// Faz com que quando o indici chegue a 15 ele reinicie o buffer (Buffer Ciclico)
+		a->buffer->indice_leitura = (a->buffer->indice_leitura + 1) % BUFFER_SIZE_PEDIDOS;
+
+		a->buffer->contador --;
+
+		pthread_cond_signal(&a->buffer->cond_tem_espaco); // Em caso da lista estar cheia, agora avisamo que há espaço
+
+		pthread_mutex_unlock(&a->buffer->mutex);
+
+		printf("Worker a atender o cliente %u\n", pedido_atual.client_id);
+
+		// Abertura dos PIPES de pedidos e respostas -> ATENÇÃO NA ORDEM pois o OPEN é bloqueante
+
+	int fd_pipe_pedidos = open(pedido_atual.pipe_client_pedidos, O_RDONLY);
+
+	if (fd_pipe_pedidos < 0){
+		fprintf(stderr, "Couldn't open the pipe pedidos !\n");
+		continue;
+	}
+
+	int fd_pipe_respostas = open(pedido_atual.pipe_client_respostas, O_WRONLY);
+
+	if(fd_pipe_respostas < 0){
+		fprintf(stderr, "Couldn't open the pipe respostas !\n");
+		close(fd_pipe_pedidos);
+		continue;
+	}
+
+	// Montagem da mensagem resposta
+
+	char buffer_mensagem[1 + (sizeof(size_t) * 3) + sizeof(double)] = {0}; // Total = 1 + 8 + 8 + 8 + 8 = 33 bytes
+	int pos_result = 0;
+	int pos_numservers = 1;
+	size_t pos_ram = sizeof(size_t) + 1;
+	size_t pos_disk = (sizeof(size_t) * 2) + 1;
+	size_t pos_cpu = (sizeof(size_t) * 3) + 1;
+
+	char result = 0;
+	buffer_mensagem[pos_result] = result;
+
+	memcpy(&buffer_mensagem[pos_numservers], &a->dc->num_servers, sizeof(a->dc->num_servers));
+	memcpy(&buffer_mensagem[pos_ram], &a->dc->servers[0].total.ram, sizeof(a->dc->servers[0].total.ram));
+	memcpy(&buffer_mensagem[pos_disk], &a->dc->servers[0].total.disk, sizeof(a->dc->servers[0].total.disk));
+	memcpy(&buffer_mensagem[pos_cpu], &a->dc->servers[0].total.cpu, sizeof(a->dc->servers[0].total.cpu));
+	
+	// Envio da mensagem resposta
+
+	int result_write_all = write_all(fd_pipe_respostas,buffer_mensagem, sizeof(buffer_mensagem));
+
+	if (result_write_all == -1){
+		fprintf(stderr, "Couldn't write in the pipe respostas !\n");
+		close(fd_pipe_pedidos);
+		close(fd_pipe_respostas);
+		continue;
+	}
+
+	atender_sessao(a->dc,fd_pipe_pedidos,fd_pipe_respostas,pedido_atual.client_id);
+
+	// Limpeza pending reservations
+	datacenter_pending_reservations_cleanup(a->dc, (int) pedido_atual.client_id);
+	close(fd_pipe_pedidos);
+	close(fd_pipe_respostas);
+	}
+	return NULL;
+}
+
+
 static int limpeza_fifo(const char * nome_fifo){
 
 	int try_to_delete_fifo = unlink(nome_fifo); 
@@ -452,6 +563,33 @@ int main(int argc, char **argv){
 		return 1;
 	}
 
+	// Inicialização Buffer_pedidos
+
+	Buffer_pedidos buffer_pedidos;
+
+	buffer_pedidos.indice_escrita = 0;
+	buffer_pedidos.indice_leitura = 0;
+	buffer_pedidos.contador = 0;
+
+	pthread_mutex_init(&buffer_pedidos.mutex, NULL);
+
+	pthread_cond_init(&buffer_pedidos.cond_tem_espaco, NULL);
+	pthread_cond_init(&buffer_pedidos.cond_tem_pedidos, NULL);
+
+	// Criando as threads
+	Worker_args args_workers; // args_workers vai dizer o que cada worker recebe
+	args_workers.buffer = &buffer_pedidos;
+	args_workers.dc = &dc;
+
+	pthread_t threads[max_clients]; 
+
+	for(size_t k = 0; k < max_clients; k ++){ // A cada volta desse for cria uma thread nova
+		if(pthread_create(&threads[k], NULL, worker, &args_workers) != 0){ // Cria uma thread nova e faz com que ela execute a função worker
+			fprintf(stderr, "Failed to create thread\n");
+			return 1;
+		}
+	}
+
 	int fd_fifo_registo = open(nome_do_FIFO_de_registro, O_RDONLY);
 
 	if (fd_fifo_registo < 0){
@@ -460,148 +598,101 @@ int main(int argc, char **argv){
 		datacenter_destroy(&dc);
 		return 1;
 	}
+	while(1){
+
+		// Leitura do OP_CODE
+		char OP_CODE;
 	
-	// Leitura do OP_CODE
-	char OP_CODE;
-
-	int result_read_OPCODE = read_all(fd_fifo_registo, &OP_CODE, 1); // O terceiro argumento size é 1 por que o OP_CODE tem tamanho 1
-
-	if (result_read_OPCODE != 1){
-		fprintf(stderr, "Failed to read the OP_CODE\n");
-		close(fd_fifo_registo);
-		limpeza_fifo(nome_do_FIFO_de_registro);
-		datacenter_destroy(&dc);
-		return 1;
-	}
-
-	// Variáveis do PIPE
-
-	char pipe_client_pedidos[MAX_PIPE_PATH_LENGTH];
-	char pipe_client_respostas[MAX_PIPE_PATH_LENGTH];
-	unsigned int client_id;
-
-	if (OP_CODE == CONNECT){ // Connect
-
+		int result_read_OPCODE = read_all(fd_fifo_registo, &OP_CODE, 1); // O terceiro argumento size é 1 por que o OP_CODE tem tamanho 1
 	
-		int result_read_pipe_pedidos = read_all(fd_fifo_registo, pipe_client_pedidos, sizeof pipe_client_pedidos);
-		int result_read_pipe_respostas = read_all(fd_fifo_registo, pipe_client_respostas, sizeof pipe_client_respostas);
-		int result_read_client_id = read_all(fd_fifo_registo,&client_id, sizeof client_id);
-
-		if (result_read_pipe_pedidos !=1 || result_read_pipe_respostas != 1 || result_read_client_id != 1){
-		fprintf(stderr, "Failed to read the connect request\n");
-		close(fd_fifo_registo);
-		limpeza_fifo(nome_do_FIFO_de_registro);
-		datacenter_destroy(&dc);
-		return 1;
+		if (result_read_OPCODE < 0){
+			fprintf(stderr, "Failed to read the OP_CODE\n");
+			continue;
 		}
 
-		pipe_client_pedidos[MAX_PIPE_PATH_LENGTH -1] = '\0';
-		pipe_client_respostas[MAX_PIPE_PATH_LENGTH -1] = '\0';
+		if (result_read_OPCODE == 0){ // Quer dizer que não há cliente aqui nesse pipe no momento
 
-		printf("Pipe pedidos: %s\n", pipe_client_pedidos);
-		printf("Pipe respostas: %s\n", pipe_client_respostas);
-		printf("Client ID: %u\n", client_id);
+			// Nesse momento, não tem client escrevendo nesse pipe, então a gente fecha e abre novamente no ciclo até alguem escreve.
+	
+			close(fd_fifo_registo);
+			
+			fd_fifo_registo = open(nome_do_FIFO_de_registro, O_RDONLY);
 
-	}
-
-	else { // Em caso de que não seja um connect
+			if (fd_fifo_registo < 0){
+				fprintf(stderr, "Failed to open the fifo. %s\n", strerror(errno));
+				limpeza_fifo(nome_do_FIFO_de_registro);
+				datacenter_destroy(&dc);
+				return 1;
+			}
+			continue;
+		}
+	
+		// Variáveis do PIPE
+	
+		char pipe_client_pedidos[MAX_PIPE_PATH_LENGTH];
+		char pipe_client_respostas[MAX_PIPE_PATH_LENGTH];
+		unsigned int client_id;
+	
+		if (OP_CODE == CONNECT){ // Connect
+	
 		
-		fprintf(stderr, "OP_CODE is different than 1 = CONNECT.\n");
-		close(fd_fifo_registo);
-		limpeza_fifo(nome_do_FIFO_de_registro);
-		datacenter_destroy(&dc);
-		return 1;
-	}
-
-	// Abertura dos PIPES de pedidos e respostas -> ATENÇÃO NA ORDEM pois o OPEN é bloqueante
-
-	int fd_pipe_pedidos = open(pipe_client_pedidos, O_RDONLY);
-
-	if (fd_pipe_pedidos < 0){
-		fprintf(stderr, "Couldn't open the pipe pedidos !\n");
-		close(fd_fifo_registo);
-		limpeza_fifo(nome_do_FIFO_de_registro);
-		datacenter_destroy(&dc);
-		return 1;
-	}
-
-	int fd_pipe_respostas = open(pipe_client_respostas, O_WRONLY);
-
-	if(fd_pipe_respostas < 0){
-		fprintf(stderr, "Couldn't open the pipe respostas !\n");
-		close(fd_pipe_pedidos);
-		close(fd_fifo_registo);
-		limpeza_fifo(nome_do_FIFO_de_registro);
-		datacenter_destroy(&dc);
-		return 1;
-	}
-
-	// Montagem da mensagem resposta
-
-	char buffer_mensagem[1 + (sizeof(size_t) * 3) + sizeof(double)] = {0}; // Total = 1 + 8 + 8 + 8 + 8 = 33 bytes
-	int pos_result = 0;
-	int pos_numservers = 1;
-	size_t pos_ram = sizeof(size_t) + 1;
-	size_t pos_disk = (sizeof(size_t) * 2) + 1;
-	size_t pos_cpu = (sizeof(size_t) * 3) + 1;
-
-	char result = 0;
-	buffer_mensagem[pos_result] = result;
-
-	memcpy(&buffer_mensagem[pos_numservers], &servers, sizeof(servers));
-	memcpy(&buffer_mensagem[pos_ram], &ram, sizeof(ram));
-	memcpy(&buffer_mensagem[pos_disk], &disk, sizeof(disk));
-	memcpy(&buffer_mensagem[pos_cpu], &cpu, sizeof(cpu));
+			int result_read_pipe_pedidos = read_all(fd_fifo_registo, pipe_client_pedidos, sizeof pipe_client_pedidos);
+			int result_read_pipe_respostas = read_all(fd_fifo_registo, pipe_client_respostas, sizeof pipe_client_respostas);
+			int result_read_client_id = read_all(fd_fifo_registo,&client_id, sizeof client_id);
 	
-	// Envio da mensagem resposta
+			if (result_read_pipe_pedidos !=1 || result_read_pipe_respostas != 1 || result_read_client_id != 1){
+				fprintf(stderr, "Failed to read the connect request\n");
+				continue;
+			}
+	
+			pipe_client_pedidos[MAX_PIPE_PATH_LENGTH -1] = '\0';
+			pipe_client_respostas[MAX_PIPE_PATH_LENGTH -1] = '\0';
+	
+		
+			// Preenchimento da struct Pedido
+			Pedido novo_pedido;
+			
+			memcpy(novo_pedido.pipe_client_pedidos,pipe_client_pedidos, sizeof(pipe_client_pedidos));
 
-	int result_write_all = write_all(fd_pipe_respostas,buffer_mensagem, sizeof(buffer_mensagem));
+			memcpy(novo_pedido.pipe_client_respostas,pipe_client_respostas, sizeof(pipe_client_respostas));
 
-	if (result_write_all == -1){
-		fprintf(stderr, "Couldn't write in the pipe respostas !\n");
-		close(fd_pipe_pedidos);
-		close(fd_pipe_respostas);
-		close(fd_fifo_registo);
-		limpeza_fifo(nome_do_FIFO_de_registro);
-		datacenter_destroy(&dc);
-		return 1;
+			novo_pedido.client_id = client_id;
+
+			// Preenchendo o buffer_pedidos
+			pthread_mutex_lock(&buffer_pedidos.mutex);
+
+			while(buffer_pedidos.contador == BUFFER_SIZE_PEDIDOS){ // Buffer pedidos cheio
+				pthread_cond_wait(&buffer_pedidos.cond_tem_espaco, &buffer_pedidos.mutex); // Solta o mutex para não termos deadlock
+			}
+			// Quando sai do while é por que há espaço agora no buffer
+
+			// O pedido novo vai para o buffer
+			buffer_pedidos.pedidos[buffer_pedidos.indice_escrita] = novo_pedido; 
+		
+			// Faz com que quando o indici chegue a 15 ele reinicie o buffer (Buffer Ciclico)
+			buffer_pedidos.indice_escrita = (buffer_pedidos.indice_escrita + 1) % BUFFER_SIZE_PEDIDOS;
+
+			buffer_pedidos.contador ++;
+
+			pthread_cond_signal(&buffer_pedidos.cond_tem_pedidos); // Agora avisamos que há um novo pedido
+
+			pthread_mutex_unlock(&buffer_pedidos.mutex);
+
+			printf("Pedido do client %u colocado na fila !\n", client_id);
+	
+	
+		}
+	
+		else { // Em caso de que não seja um connect
+			
+			fprintf(stderr, "OP_CODE is different than 1 = CONNECT.\n");
+			continue;
+		}
 	}
 
-	atender_sessao(&dc,fd_pipe_pedidos,fd_pipe_respostas,client_id);
-
-	// Limpeza pending reservations
-	datacenter_pending_reservations_cleanup(&dc, (int) client_id);
-
-	
-
-
-	// //2. Criando as threads
-	// pthread_t threads[max_threads]; // Um array com uma posição por thread exemplo: se max_threads = 2 -> threads[0] threads[1] threads[2]
-
-	// for(size_t k = 0; k < max_threads; k ++){ // A cada volta desse for cria uma thread nova
-	// 	if(pthread_create(&threads[k], NULL, worker, &trabalho) != 0){ // Cria uma thread nova e faz com que ela execute a função worker
-	// 		fprintf(stderr, "Failed to create thread\n");
-
-	// 		// Nesse momento temos que esperar pelas threads que já foram criadas acabarem de processar os .conf
-	// 		for(size_t j = 0; j < k; j ++){
-	// 			pthread_join(threads[j], NULL); // Ele vai esperar pelas threads[j]
-	// 		}
-
-	// 		// Limpeza abaixo
-	// 		pthread_mutex_destroy(&trabalho.mutex_indice); // Destroi o Mutex
-	// 		conflist_free(&lista); // Libera a lista de .conf
-	// 		datacenter_destroy(&dc); // Destroi o dc
-	// 		return 1;
-	// 	}
-	// }
-	// // Depois de todas as threads serem criadas vamos fazer o join delas (Esperar que acabem)
-	// for(size_t k = 0; k < max_threads; k++){
-	// 	pthread_join(threads[k], NULL);
-	// }
+	// Agora não são alcançadas por que o servidor corre em loop infinito
 
 	close(fd_fifo_registo);
-	close(fd_pipe_pedidos);
-	close(fd_pipe_respostas);
 	limpeza_fifo(nome_do_FIFO_de_registro);
 	datacenter_destroy(&dc);
 	return 0;

@@ -9,3 +9,5 @@
 #define MAX_RESERVATIONS       256
 #define MAX_RESERVATIONS_ITEMS 32
 #define MAX_RESERVATION_VMS    128
+
+#define BUFFER_SIZE_PEDIDOS 16 // Buffer pedidos, vai receber até 16 pedidos, 16 * 84 = 1.344 bytes (Tamanho máximo total)
