@@ -101,19 +101,23 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
 
     // Montagem da mensagem de CONNECT
 
-    // 1 Opcode 40 cada pipe e 4 unsigned int -> {0} põe os 85 bytes a 0
-    char buffer_mensagem[1+ MAX_PIPE_PATH_LENGTH+ MAX_PIPE_PATH_LENGTH + sizeof(unsigned int)] = {0}; // Tamanho da mensagem = 85 
+    // 1 Opcode 40 cada pipe e 4 unsigned int -> {0} põe os 89 bytes a 0
+    char buffer_mensagem[1+ MAX_PIPE_PATH_LENGTH+ MAX_PIPE_PATH_LENGTH + sizeof(unsigned int) + sizeof(pid_t)] = {0}; // Tamanho da mensagem = 89
     int pos_OPCODE = 0;
     int pos_pipe_pedidos = 1;
     int pos_pipe_respostas = MAX_PIPE_PATH_LENGTH + 1;
     int pos_clientID = (MAX_PIPE_PATH_LENGTH * 2) + 1;
+    int pos_pid = (MAX_PIPE_PATH_LENGTH * 2) + 5;
     buffer_mensagem[pos_OPCODE] = CONNECT;
+    pid_t pid_client = getpid();
 
-    memcpy(&buffer_mensagem[pos_pipe_pedidos], pipe_client_pedidos, MAX_PIPE_PATH_LENGTH);
+    memcpy(&buffer_mensagem[pos_pipe_pedidos], pipe_client_pedidos, MAX_PIPE_PATH_LENGTH);  
 
     memcpy(&buffer_mensagem[pos_pipe_respostas], pipe_client_respostas, MAX_PIPE_PATH_LENGTH);
 
     memcpy(&buffer_mensagem[pos_clientID], &client_id, sizeof(unsigned int));
+
+    memcpy(&buffer_mensagem[pos_pid],&pid_client, sizeof(pid_t));
 
     // Envio da mensagem CONNECT
 

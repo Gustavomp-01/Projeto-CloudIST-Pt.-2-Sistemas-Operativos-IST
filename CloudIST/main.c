@@ -127,6 +127,7 @@ typedef struct pedido{
 	char pipe_client_pedidos[MAX_PIPE_PATH_LENGTH];
 	char pipe_client_respostas[MAX_PIPE_PATH_LENGTH];
 	unsigned int client_id;
+	pid_t pid_client;
 } Pedido;
 
 typedef struct buffer_pedidos{
@@ -632,6 +633,7 @@ int main(int argc, char **argv){
 		char pipe_client_pedidos[MAX_PIPE_PATH_LENGTH];
 		char pipe_client_respostas[MAX_PIPE_PATH_LENGTH];
 		unsigned int client_id;
+		pid_t pid_client;
 	
 		if (OP_CODE == CONNECT){ // Connect
 	
@@ -639,8 +641,9 @@ int main(int argc, char **argv){
 			int result_read_pipe_pedidos = read_all(fd_fifo_registo, pipe_client_pedidos, sizeof pipe_client_pedidos);
 			int result_read_pipe_respostas = read_all(fd_fifo_registo, pipe_client_respostas, sizeof pipe_client_respostas);
 			int result_read_client_id = read_all(fd_fifo_registo,&client_id, sizeof client_id);
+			int result_read_client_pid = read_all(fd_fifo_registo,&pid_client, sizeof(pid_t));
 	
-			if (result_read_pipe_pedidos !=1 || result_read_pipe_respostas != 1 || result_read_client_id != 1){
+			if (result_read_pipe_pedidos !=1 || result_read_pipe_respostas != 1 || result_read_client_id != 1 || result_read_client_pid != 1){
 				fprintf(stderr, "Failed to read the connect request\n");
 				continue;
 			}
@@ -657,6 +660,7 @@ int main(int argc, char **argv){
 			memcpy(novo_pedido.pipe_client_respostas,pipe_client_respostas, sizeof(pipe_client_respostas));
 
 			novo_pedido.client_id = client_id;
+			novo_pedido.pid_client = pid_client;
 
 			// Preenchendo o buffer_pedidos
 			pthread_mutex_lock(&buffer_pedidos.mutex);
