@@ -1,3 +1,5 @@
+#define _XOPEN_SOURCE 700
+
 #include "datacenter_utils.h"
 #include "filesystem.h"
 
@@ -8,6 +10,7 @@
 #include <sys/wait.h>
 #include <sys/resource.h>
 #include <errno.h>
+#include <limits.h>
 
 VMType *VMType_exists(DataCenter *dc, const char* type_id){
 	for(size_t i = 0; i < dc->num_vm_types; i++){
@@ -255,9 +258,9 @@ void reservation_remove(DataCenter *dc, Reservation *reservation){
 }
 
 
-void spawn_vm_child(VM *vm, const char *limite) {
+void spawn_vm_child(VM *vm, const char *destino) {
 
-	(void) limite;
+	
 	struct rlimit lim; // Criamos uma caixa vazia chamada lim (rlimit) = É o nome do tipo de variável a ser guardado na struct.
 
 	// Guardaremos rlim_cur e rlim_max na caixa lim
@@ -290,14 +293,24 @@ void spawn_vm_child(VM *vm, const char *limite) {
 		fprintf(stderr, "Fail to set disk limit to the VM %s\n", vm->id);
 		_exit(1); // O filho não pode terminar, então termina-se
 	}
+	
+	char caminho_absoluto[PATH_MAX];
 
+	if(realpath(vm->type->exec_path, caminho_absoluto) == NULL){
+		perror("Failed to resolve executable PATH");
+		_exit(1);
+	}
 
+	if(chdir(destino) == -1){ // A vm corre dentro da sua pasta, para aceder ao input com caminhos relativos
+		perror("Failed to change directory from the VM");
+		_exit(1);
+	}
 
 	
 
-	// ança o executável diretamente (sem cpulimit, FAQ 5), para que o vm->pid seja o PID do próprio programa e o SIGTERM/SIGKILL do timeout lhe chegue.
+	// Lança o executável diretamente (sem cpulimit, FAQ 5), para que o vm->pid seja o PID do próprio programa e o SIGTERM/SIGKILL do timeout lhe chegue.
 	
-	execlp(vm->type->exec_path,vm->type->exec_path, NULL);
+	execlp(caminho_absoluto,caminho_absoluto, NULL);
 
 	// Só chega aqui se o exec falhar
 	perror("Exec"); // perror escreve a mensagem inserida seguida do motivo do erro
@@ -360,7 +373,7 @@ int spawn_all_vms(DataCenter *dc, Reservation *res) { // Colocamos o novo parame
 
 		else if(pid == 0){ // Aqui é o código para o processo filho
 			// A partir dessa parte o processo filho vai ser lançado para a sua VM
-			spawn_vm_child(vm, limite_str);
+			spawn_vm_child(vm, destino);
 			_exit(1);
 		}else{ // Aqui para o processo pai
 			

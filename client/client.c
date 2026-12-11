@@ -10,6 +10,18 @@
 #include <signal.h>
 #include <errno.h>
 
+// Flag entre o handler e o resto do programa
+static volatile sig_atomic_t recebeu_sigusr1 = 0; // Apenas usada nesse ficheiro por isso static
+
+static void tratar_sigusr1(int sinal){
+
+    (void) sinal;
+
+    recebeu_sigusr1 = 1;
+
+}
+
+
 void run_commands(int);
 
 int main(int argc, char **argv){
@@ -46,7 +58,17 @@ int main(int argc, char **argv){
         return 1;
     }
     client_id = (unsigned int) parsed_long;
-    
+
+    struct sigaction sa = {0}; // Zera todas as flags
+
+    sa.sa_handler = tratar_sigusr1;
+
+    if(sigaction(SIGUSR1, &sa, NULL) == -1){
+        perror("Failed to register SIGUSR1 handler");
+        return 1;
+    }
+
+
     if (cloudIst_connect(req_pipe_path, resp_pipe_path, register_pipe_path, client_id)) {
         return 1;
     }
@@ -74,6 +96,11 @@ void run_commands(int fd) {
         }
 
     while (1) {
+
+        if(recebeu_sigusr1 == 1){
+            fprintf(stderr, "Reservation timeout exceeded: The server had to terminate the VMs. Disconnecting\n");
+            break;
+        }
         if (fd == STDIN_FILENO) {
             printf("> ");
             fflush(stdout);
@@ -82,6 +109,11 @@ void run_commands(int fd) {
         ParsedCommand cmd = {0};
         parse_cmd(fd, &cmd);
 
+        if(recebeu_sigusr1 == 1){
+            fprintf(stderr, "Reservation timeout exceeded: The server had to terminate the VMs. Disconnecting\n");
+            break;
+        }
+        
         if (cmd.type == EOC)
             break;
         

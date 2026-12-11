@@ -62,6 +62,7 @@ typedef struct ReservationPair {
 
 typedef struct Reservation {
     char id[MAX_STRING_SIZE];                    // id of reservation.
+    unsigned int timeout;                        // Duração máxima da VM em segundos
 
     ReservationItem items[MAX_RESERVATIONS_ITEMS];  // List of reservations items 
     size_t items_count;

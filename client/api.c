@@ -280,9 +280,10 @@ int cloudIst_reserve(Reservation reservation) {
 
     int result_write_OPCODE = write_all(fd_pipe_pedidos, &OP_CODE,sizeof(OP_CODE));
     int result_write_resID = write_all(fd_pipe_pedidos, &reservation.id, sizeof(reservation.id));
+    int result_write_timeout = write_all(fd_pipe_pedidos,&reservation.timeout, sizeof(reservation.timeout));
     int result_write_itemcount = write_all(fd_pipe_pedidos,&reservation.items_count, sizeof(reservation.items_count));
 
-    if (result_write_OPCODE == -1 || result_write_resID == -1 || result_write_itemcount == -1 ){
+    if (result_write_OPCODE == -1 || result_write_resID == -1 || result_write_itemcount == -1 || result_write_timeout == -1 ){
         fprintf(stderr, "Unable to write on the pipe !\n");
         return 1;
     }
