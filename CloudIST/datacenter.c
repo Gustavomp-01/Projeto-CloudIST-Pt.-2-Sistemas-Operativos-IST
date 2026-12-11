@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
+#include <signal.h>
+#include <unistd.h>
 
 void datacenter_init(DataCenter *dc) {
   dc->servers = NULL;
@@ -182,6 +184,15 @@ typedef struct {
     char vm_id[MAX_VM_ID_STRING];
 } vigia_arg;
 
+typedef struct {
+
+  DataCenter *dc;
+  unsigned int timeout;
+  pid_t pid_client;
+  char reservation_id[MAX_STRING_SIZE];
+
+}timeout_arg;
+
 static void *vigia(void *arg){
   
   vigia_arg *a = (vigia_arg *)arg;
@@ -210,6 +221,59 @@ static void *vigia(void *arg){
   free(a);
   return NULL;
 
+}
+
+static void enviar_sinal_vms(Reservation *res, int sinal){
+
+  for (size_t i = 0; i < res->num_vms; i++){ // Percorre as vms da reserva
+      VM *vm = res->vms[i];
+
+      if(vm->state == VM_STATE_RUNNING){
+        
+        kill(vm->pid, sinal);
+
+      }
+  }
+}
+
+static void *vigia_timeout(void *arg){
+
+  timeout_arg *a = (timeout_arg *)arg;
+
+  // Chamada ao sleep do timeout
+
+  sleep(a->timeout);
+
+  // Depois do timeout, verifica se ainda há trabalho
+
+  pthread_mutex_lock(&a->dc->mutex);
+
+  // Procura a reserva 
+  Reservation *res = find_reservation(a->dc, a->reservation_id);
+
+  if (res == NULL){ // Significa que todas as vms acabaram a tempo, antes do timeout
+    pthread_mutex_unlock(&a->dc->mutex);
+    free(a);
+    return NULL;
+  }
+
+  // Caso cheguemos aqui quer dizer que ainda existem VMS ativas
+  enviar_sinal_vms(res,SIGTERM);
+
+  pthread_mutex_unlock(&a->dc->mutex);
+  sleep(2);
+  pthread_mutex_lock(&a->dc->mutex);
+
+  res = find_reservation(a->dc, a->reservation_id);
+
+  if(res != NULL){
+    enviar_sinal_vms(res, SIGKILL);
+  }
+  pthread_mutex_unlock(&a->dc->mutex);
+
+  kill(a->pid_client, SIGUSR1);
+  free(a);
+  return NULL;
 }
 
 int datacenter_execute(DataCenter *dc, const char *reservation_id) {
@@ -275,6 +339,31 @@ int datacenter_execute(DataCenter *dc, const char *reservation_id) {
     // os recursos delas são libertados automaticamente quando terminam.
     pthread_detach(tid);
   }
+
+  timeout_arg *a = malloc(sizeof(timeout_arg));
+
+  if (a == NULL) {
+      fprintf(stderr, "Failed to allocate timeout monitor for reservation %s\n", res->id);
+    }else{
+        a->dc = dc;
+        a->timeout = res->timeout;
+        a->pid_client = res->pid_client;
+        
+        snprintf(a->reservation_id, sizeof(a->reservation_id), "%s", res->id);
+
+        pthread_t tid_timeout;
+
+        if (pthread_create(&tid_timeout, NULL, vigia_timeout, a) != 0){
+          fprintf(stderr, "Failed to create timeout monitor for reservation %s\n", res->id);
+          free(a);
+        }else{
+          
+          pthread_detach(tid_timeout);
+        }
+
+    }
+
+
 
   pthread_mutex_unlock(&dc->mutex);
   return 0;

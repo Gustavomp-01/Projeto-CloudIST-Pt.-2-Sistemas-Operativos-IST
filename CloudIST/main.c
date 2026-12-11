@@ -7,6 +7,7 @@
 #include <pthread.h>
 #include <sys/types.h>
 #include <sys/stat.h>
+#include <signal.h>
 
 
 #include "parser.h"
@@ -148,7 +149,7 @@ typedef struct worker_args{
 	Buffer_pedidos *buffer;
 }Worker_args;
 
-static void atender_sessao(DataCenter *dc, int fd_pipe_pedidos, int fd_pipe_respostas, unsigned int client_id){
+static void atender_sessao(DataCenter *dc, int fd_pipe_pedidos, int fd_pipe_respostas, unsigned int client_id, pid_t pid_client){
 
 	int contador_reservas = 0;
 
@@ -220,11 +221,13 @@ static void atender_sessao(DataCenter *dc, int fd_pipe_pedidos, int fd_pipe_resp
 				Reservation reservation = {0};
 
 				reservation.client_id = (int) client_id; // cast: client_id da sessão é unsigned int, mas o protocolo do LIST envia int
+				reservation.pid_client = pid_client;
 
 				int result_read_resId = read_all(fd_pipe_pedidos, &reservation.id, sizeof(reservation.id));
+				int result_read_timeout = read_all(fd_pipe_pedidos,&reservation.timeout, sizeof(reservation.timeout));
 				int result_read_itemscount = read_all(fd_pipe_pedidos, &reservation.items_count, sizeof(reservation.items_count));
 
-				if (result_read_resId != 1 || result_read_itemscount != 1){
+				if (result_read_resId != 1 || result_read_itemscount != 1 || result_read_timeout != 1){
 					fprintf(stderr, "Failed to read the pipe\n");
 					return;
 				}
@@ -472,7 +475,7 @@ static void *worker(void *arg){ // Worker fica atendendo a todos os clientes no 
 		continue;
 	}
 
-	atender_sessao(a->dc,fd_pipe_pedidos,fd_pipe_respostas,pedido_atual.client_id);
+	atender_sessao(a->dc,fd_pipe_pedidos,fd_pipe_respostas,pedido_atual.client_id, pedido_atual.pid_client);
 
 	// Limpeza pending reservations
 	datacenter_pending_reservations_cleanup(a->dc, (int) pedido_atual.client_id);
@@ -497,6 +500,11 @@ static int limpeza_fifo(const char * nome_fifo){
 }
 
 int main(int argc, char **argv){
+	
+	// Ignoramos o sinal do SIGPIPE, caso o processo faça um write que já não tem mais ninguém do outro lado a ler, o Kernel manda um SIGPIPE.
+	// A ação por omissão desse sinal é terminar o processo. Por isso ignoramos o sinal.
+	signal(SIGPIPE, SIG_IGN); 
+
 	DataCenter dc;
 	// Alterando argc para que ele verifique se foram recebidos 7 argumentos, pois o vetor tem 8 com ./cloudIST
 	if (argc != 8) {

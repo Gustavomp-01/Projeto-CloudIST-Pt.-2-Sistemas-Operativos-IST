@@ -256,6 +256,8 @@ void reservation_remove(DataCenter *dc, Reservation *reservation){
 
 
 void spawn_vm_child(VM *vm, const char *limite) {
+
+	(void) limite;
 	struct rlimit lim; // Criamos uma caixa vazia chamada lim (rlimit) = É o nome do tipo de variável a ser guardado na struct.
 
 	// Guardaremos rlim_cur e rlim_max na caixa lim
@@ -291,17 +293,14 @@ void spawn_vm_child(VM *vm, const char *limite) {
 
 
 
-	// Fazer Change_DIR
+	
 
-	// exec do pacote CPULIMIT
-	//execlp(1º Programa a exec, 2º o argv[0] do programa novo, 3º -q (quiet) não escreve mensagens de estado
-	//execlp(4º -f (Foreground) o cpulimit fica a correr a espera que o programa a vm acabe, 5º e 6º -l e limite a percentagem máxima de CPU)
-	//execlp(7º "--" fim das opções do cpulimit, o que vem a seguir pertence ao programa da vm)
-	//execlp(8º vm->type->exec_path o programa da vm que o cpulimit lança e limita 9º NULL marca o fim da lista de argumentos)
-	execlp("cpulimit", "cpulimit", "-q", "-f", "-l", limite, "--", vm->type->exec_path, NULL);
+	// ança o executável diretamente (sem cpulimit, FAQ 5), para que o vm->pid seja o PID do próprio programa e o SIGTERM/SIGKILL do timeout lhe chegue.
+	
+	execlp(vm->type->exec_path,vm->type->exec_path, NULL);
 
 	// Só chega aqui se o exec falhar
-	perror("Exec cpulimit"); // perror escreve a mensagem inserida seguida do motivo do erro
+	perror("Exec"); // perror escreve a mensagem inserida seguida do motivo do erro
 	_exit(1); // garante que se o exec falhar o filho morre ali
 
 
