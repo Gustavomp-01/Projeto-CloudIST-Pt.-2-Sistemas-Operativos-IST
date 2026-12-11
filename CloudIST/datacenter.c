@@ -144,6 +144,26 @@ int datacenter_reserve(DataCenter *dc, Reservation *reservation) {
   return 0;
 }
 
+void datacenter_pending_reservations_cleanup (DataCenter *dc, int client_id){
+
+    pthread_mutex_lock(&dc->mutex);
+
+    for (size_t i = dc->num_reservations; i > 0; i--){
+
+      Reservation *reserva_atual = &dc->reservations[i-1];
+
+      if(reserva_atual->client_id == client_id && reserva_atual->state == RES_STATE_PENDING){
+
+        while(reserva_atual->num_vms > 0){
+          vm_destroy(reserva_atual, reserva_atual->vms[(reserva_atual->num_vms) - 1]);
+        }
+
+        reservation_remove(dc, reserva_atual);
+      }
+    }
+    pthread_mutex_unlock(&dc->mutex);
+}
+
 static Reservation *find_reservation(DataCenter *dc, const char *reservation_id){
   for(size_t i = 0; i < dc->num_reservations; i++){ // For que corre toda a lista de reservas
     // No caso de acharmos o Id que buscamos

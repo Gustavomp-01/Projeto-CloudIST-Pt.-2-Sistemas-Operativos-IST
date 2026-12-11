@@ -569,6 +569,10 @@ int main(int argc, char **argv){
 
 	atender_sessao(&dc,fd_pipe_pedidos,fd_pipe_respostas,client_id);
 
+	// Limpeza pending reservations
+	datacenter_pending_reservations_cleanup(&dc, (int) client_id);
+
+	
 
 
 	// //2. Criando as threads
